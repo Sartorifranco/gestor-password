@@ -74,6 +74,16 @@ exports.bacarpassAdmin = onCall({ region: REGION }, async (request) => {
     }
     return uid;
   };
+  // Authentication is shared with the project's other apps: only touch accounts
+  // that are vault members, and only through the uid resolved here.
+  const targetMember = async () => {
+    const uid = targetUid();
+    if (uid.includes('/')) throw new HttpsError('invalid-argument', 'uid inválido.');
+    const ref = getFirestore().collection(MEMBERS).doc(uid);
+    const snap = await ref.get();
+    if (!snap.exists) throw new HttpsError('not-found', 'El usuario no existe.');
+    return { uid: ref.id, ref };
+  };
 
   switch (data.action) {
     case 'createUser': {
@@ -88,7 +98,9 @@ exports.bacarpassAdmin = onCall({ region: REGION }, async (request) => {
       return { uid };
     }
     case 'resetPin': {
-      await getAuth().updateUser(targetUid(), { password: pinToPassword(pin(data.pin)) });
+      const password = pinToPassword(pin(data.pin));
+      const member = await targetMember();
+      await getAuth().updateUser(member.uid, { password });
       return { ok: true };
     }
     case 'setRole': {
@@ -97,9 +109,9 @@ exports.bacarpassAdmin = onCall({ region: REGION }, async (request) => {
       return { ok: true };
     }
     case 'deleteUser': {
-      const uid = targetUid();
-      await getFirestore().collection(MEMBERS).doc(uid).delete();
-      await getAuth().deleteUser(uid).catch((err) => {
+      const member = await targetMember();
+      await member.ref.delete();
+      await getAuth().deleteUser(member.uid).catch((err) => {
         if (err.code !== 'auth/user-not-found') throw err;
       });
       return { ok: true };
