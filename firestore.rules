@@ -8,7 +8,8 @@ rules_version = '2';
 // `firebase deploy --only firestore:rules`.
 //
 // Apps del proyecto:
-// - BacarPass: bacarpass_members / bacarpass_items (ver abajo).
+// - BacarPass: bacarpass_members / bacarpass_items (ver abajo). Las credenciales
+//   compartidas se leen vía la Cloud Function bacarpassShared.
 // - Salas y otras apps con datos en artifacts/{app}/public/data: acceso autenticado.
 // - Libro de Guardia (repo LG): sin acceso directo, usa Cloud Functions (Admin SDK).
 //   hardware_detect_jobs puede tener passwords de equipos hasta el claim; se borra
@@ -48,12 +49,13 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Cada documento tiene la contraseña, su historial y los PINs de cada
+    // compartido: solo lo leen el propietario y los administradores. Quien
+    // recibe una credencial compartida la lista y la abre (con PIN, validado en
+    // el servidor) vía la Cloud Function bacarpassShared, nunca leyendo acá.
+    // bacarpass_share_attempts y bacarpass_audit son solo de Cloud Functions.
     match /bacarpass_items/{itemId} {
-      allow read: if bpMember() && (
-        bpOwns(resource.data)
-        || request.auth.uid in resource.data.get('sharedWithUids', [])
-        || bpAdmin()
-      );
+      allow read: if bpMember() && (bpOwns(resource.data) || bpAdmin());
       allow create: if bpMember() && (bpOwns(request.resource.data) || bpAdmin());
       allow update: if bpMember()
         && (bpOwns(resource.data) || bpAdmin())

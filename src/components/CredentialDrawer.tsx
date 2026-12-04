@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Check, Copy, Edit2, ExternalLink, Eye, EyeOff, Folder, History, Lock, Share2, Trash2, UserMinus, X } from 'lucide-react';
 import type { Credential, Member } from '../types';
 import { canEdit, isOwner, requiresPin } from '../lib/access';
-import { errorMessage, revokeShare } from '../lib/api';
+import { errorMessage, openSharedCredential, revokeShare, type SharedSecret } from '../lib/api';
 import { calculateStrength, cx, displayUrl, formatDate, getHostname, normalizeUrl, strengthLabel } from '../lib/utils';
 import { Avatar, Favicon, StrengthBar, useConfirm, useEscape, useNotify } from './ui';
 
@@ -23,7 +23,7 @@ export function CredentialDrawer({ item, me, membersById, onClose, onEdit, onDel
   const confirm = useConfirm();
   const [revealed, setRevealed] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(AUTO_HIDE_SECONDS);
-  const [unlocked, setUnlocked] = useState(false);
+  const [secret, setSecret] = useState<SharedSecret | null>(null);
   const [pinPrompt, setPinPrompt] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
 
@@ -31,7 +31,7 @@ export function CredentialDrawer({ item, me, membersById, onClose, onEdit, onDel
 
   useEffect(() => {
     setRevealed(false);
-    setUnlocked(false);
+    setSecret(null);
     setPinPrompt(false);
     setShowHistory(false);
   }, [item.id]);
@@ -51,10 +51,13 @@ export function CredentialDrawer({ item, me, membersById, onClose, onEdit, onDel
     return () => clearInterval(timer);
   }, [revealed]);
 
-  const locked = requiresPin(item, me) && !unlocked;
+  const pinRequired = requiresPin(item, me);
+  const locked = pinRequired && !secret;
+  const passwordValue = pinRequired ? secret?.passwordValue ?? '' : item.passwordValue;
+  const notes = pinRequired ? secret?.notes : item.notes;
   const editable = canEdit(item, me);
   const owner = membersById.get(item.ownerUid);
-  const strength = calculateStrength(item.passwordValue);
+  const strength = calculateStrength(passwordValue);
   const host = getHostname(item.url);
 
   const copy = (value: string, label: string) => {
@@ -116,7 +119,7 @@ export function CredentialDrawer({ item, me, membersById, onClose, onEdit, onDel
               </div>
               <p className="mt-1 text-xs text-sky-200/60">Ingresá el PIN que te pasó @{owner?.username ?? item.createdBy} para ver la contraseña.</p>
               {pinPrompt ? (
-                <PinUnlock item={item} me={me} onUnlock={() => { setUnlocked(true); setPinPrompt(false); }} />
+                <PinUnlock item={item} onUnlock={(s) => { setSecret(s); setPinPrompt(false); }} />
               ) : (
                 <button onClick={() => setPinPrompt(true)} className="btn mt-3 bg-sky-900/50 text-sky-200 hover:bg-sky-900/80">
                   Desbloquear
@@ -133,7 +136,7 @@ export function CredentialDrawer({ item, me, membersById, onClose, onEdit, onDel
 
             <Field label="Contraseña">
               <span className={cx('flex-1 truncate text-sm', revealed && !locked ? 'font-mono text-red-300' : 'tracking-widest text-zinc-500')}>
-                {revealed && !locked ? item.passwordValue : '••••••••••••'}
+                {revealed && !locked ? passwordValue : '••••••••••••'}
               </span>
               <button
                 onClick={() => withUnlock(() => setRevealed(!revealed))}
@@ -142,7 +145,7 @@ export function CredentialDrawer({ item, me, membersById, onClose, onEdit, onDel
               >
                 {locked ? <Lock size={15} /> : revealed ? <EyeOff size={15} /> : <Eye size={15} />}
               </button>
-              <CopyButton onClick={() => withUnlock(() => copy(item.passwordValue, 'Contraseña'))} />
+              <CopyButton onClick={() => withUnlock(() => copy(passwordValue, 'Contraseña'))} />
             </Field>
             {revealed && !locked && <p className="-mt-1 text-right text-[11px] text-zinc-600">Se oculta en {secondsLeft}s</p>}
 
@@ -171,9 +174,9 @@ export function CredentialDrawer({ item, me, membersById, onClose, onEdit, onDel
             </Field>
           </div>
 
-          {item.notes && (
+          {notes && (
             <Section title="Notas">
-              <p className="whitespace-pre-wrap rounded-lg border border-zinc-800 bg-zinc-950/60 p-3 text-sm text-zinc-300">{item.notes}</p>
+              <p className="whitespace-pre-wrap rounded-lg border border-zinc-800 bg-zinc-950/60 p-3 text-sm text-zinc-300">{notes}</p>
             </Section>
           )}
 
@@ -306,31 +309,40 @@ function CopyButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-function PinUnlock({ item, me, onUnlock }: { item: Credential; me: Member; onUnlock: () => void }) {
+function PinUnlock({ item, onUnlock }: { item: Credential; onUnlock: (secret: SharedSecret) => void }) {
   const [pin, setPin] = useState('');
-  const [error, setError] = useState(false);
-  const submit = () => {
-    const share = item.sharedAccess?.find((s) => s.targetUid === me.id);
-    if (share && share.accessPin === pin) onUnlock();
-    else setError(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    if (!pin || busy) return;
+    setBusy(true);
+    try {
+      onUnlock(await openSharedCredential(item.id, pin));
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
   };
   return (
-    <div className="mt-3 flex gap-2">
-      <input
-        type="password"
-        autoFocus
-        value={pin}
-        onChange={(e) => {
-          setPin(e.target.value);
-          setError(false);
-        }}
-        onKeyDown={(e) => e.key === 'Enter' && submit()}
-        placeholder="PIN de acceso"
-        className={cx('input flex-1', error && 'border-red-700 text-red-300')}
-      />
-      <button onClick={submit} className="btn bg-sky-800 text-white hover:bg-sky-700">
-        <Check size={16} />
-      </button>
+    <div className="mt-3">
+      <div className="flex gap-2">
+        <input
+          type="password"
+          autoFocus
+          value={pin}
+          onChange={(e) => {
+            setPin(e.target.value);
+            setError(null);
+          }}
+          onKeyDown={(e) => e.key === 'Enter' && submit()}
+          placeholder="PIN de acceso"
+          className={cx('input flex-1', error && 'border-red-700 text-red-300')}
+        />
+        <button onClick={submit} disabled={busy} className="btn bg-sky-800 text-white hover:bg-sky-700">
+          <Check size={16} />
+        </button>
+      </div>
+      {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
     </div>
   );
 }
