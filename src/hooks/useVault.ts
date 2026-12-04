@@ -1,12 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { collection, onSnapshot, query, where, type Query } from 'firebase/firestore';
 import { db, ITEMS, MEMBERS } from '../lib/firebase';
+import { listSharedWithMe } from '../lib/api';
 import type { Credential, Member } from '../types';
+
+const SHARED_REFRESH_MS = 60_000;
 
 export function useVault(member: Member) {
   const [members, setMembers] = useState<Member[]>([]);
-  const [items, setItems] = useState<Credential[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [owned, setOwned] = useState<Credential[]>([]);
+  const [shared, setShared] = useState<Credential[]>([]);
+  const [ownedLoading, setOwnedLoading] = useState(true);
+  const [sharedLoading, setSharedLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const isAdmin = member.role === 'admin';
@@ -21,33 +26,50 @@ export function useVault(member: Member) {
 
   useEffect(() => {
     const itemsRef = collection(db, ITEMS);
-    const queries: Query[] = isAdmin
-      ? [itemsRef]
-      : [query(itemsRef, where('ownerUid', '==', member.id)), query(itemsRef, where('sharedWithUids', 'array-contains', member.id))];
-
-    const results = queries.map(() => new Map<string, Credential>());
-    const pending = new Set(queries.map((_, i) => i));
-    setLoading(true);
-
-    const unsubs = queries.map((q, i) =>
-      onSnapshot(
-        q,
-        (snap) => {
-          results[i] = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() } as Credential]));
-          pending.delete(i);
-          const merged = new Map<string, Credential>();
-          results.forEach((r) => r.forEach((v, k) => merged.set(k, v)));
-          setItems([...merged.values()]);
-          if (pending.size === 0) setLoading(false);
-        },
-        () => {
-          setError('No se pudieron cargar las credenciales.');
-          setLoading(false);
-        },
-      ),
+    const q: Query = isAdmin ? itemsRef : query(itemsRef, where('ownerUid', '==', member.id));
+    setOwnedLoading(true);
+    return onSnapshot(
+      q,
+      (snap) => {
+        setOwned(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Credential));
+        setOwnedLoading(false);
+      },
+      () => {
+        setError('No se pudieron cargar las credenciales.');
+        setOwnedLoading(false);
+      },
     );
-    return () => unsubs.forEach((u) => u());
   }, [member.id, isAdmin]);
 
-  return { members, items, loading, error };
+  // Shared entries come from the bacarpassShared Cloud Function without secrets;
+  // Firestore rules do not let recipients read the shared documents.
+  useEffect(() => {
+    setShared([]);
+    if (isAdmin) {
+      setSharedLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setSharedLoading(true);
+    const refresh = () =>
+      listSharedWithMe(member.id)
+        .then((list) => !cancelled && setShared(list))
+        .catch(() => !cancelled && setError('No se pudieron cargar las credenciales compartidas.'))
+        .finally(() => !cancelled && setSharedLoading(false));
+    refresh();
+    const timer = setInterval(refresh, SHARED_REFRESH_MS);
+    window.addEventListener('focus', refresh);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [member.id, isAdmin]);
+
+  const items = useMemo(() => {
+    const ownedIds = new Set(owned.map((i) => i.id));
+    return [...owned, ...shared.filter((i) => !ownedIds.has(i.id))];
+  }, [owned, shared]);
+
+  return { members, items, loading: ownedLoading || sharedLoading, error };
 }

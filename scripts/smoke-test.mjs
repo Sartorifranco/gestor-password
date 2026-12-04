@@ -86,7 +86,8 @@ await check('crea credencial propia', async () => {
 });
 await check('edita credencial propia', () => updateDoc(doc(db, 'bacarpass_items', itemId), { title: 'Prueba 2' }));
 await check('consulta sus credenciales', () => getDocs(query(collection(db, 'bacarpass_items'), where('ownerUid', '==', uid))));
-await check('consulta compartidas', () => getDocs(query(collection(db, 'bacarpass_items'), where('sharedWithUids', 'array-contains', uid))));
+await check('consulta compartidas (Cloud Function)', () => httpsCallable(getFunctions(app, 'southamerica-east1'), 'bacarpassShared')({ action: 'list' }));
+await check('NO consulta compartidas directo', () => getDocs(query(collection(db, 'bacarpass_items'), where('sharedWithUids', 'array-contains', uid))), true);
 await check('NO lista todas las credenciales', () => getDocs(collection(db, 'bacarpass_items')), true);
 await check('NO lee datos legacy', () => getDocs(collection(db, 'artifacts/bacarpass-v1/public/data/passwords')), true);
 await check('NO se asciende a admin', () => updateDoc(doc(db, 'bacarpass_members', uid), { role: 'admin' }), true);

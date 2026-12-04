@@ -112,6 +112,44 @@ export async function shareCredential(item: Credential, target: Member, accessPi
   });
 }
 
+// ── Compartidas conmigo (Cloud Function) ─────────────────────────────────
+
+interface SharedSummary {
+  id: string;
+  title: string;
+  username: string;
+  url: string;
+  tag: string;
+  createdBy: string;
+  ownerUid: string;
+  createdAt: number | null;
+  updatedAt: number | null;
+}
+
+export interface SharedSecret {
+  passwordValue: string;
+  notes: string;
+}
+
+const sharedCall = httpsCallable(functions, 'bacarpassShared');
+const toTimestamp = (ms: number | null) => (ms == null ? null : Timestamp.fromMillis(ms));
+
+export async function listSharedWithMe(myUid: string): Promise<Credential[]> {
+  const { data } = await sharedCall({ action: 'list' });
+  return (data as { items: SharedSummary[] }).items.map((s) => ({
+    ...s,
+    passwordValue: '',
+    createdAt: toTimestamp(s.createdAt),
+    updatedAt: toTimestamp(s.updatedAt),
+    sharedWithUids: [myUid],
+  }));
+}
+
+export async function openSharedCredential(itemId: string, pin: string): Promise<SharedSecret> {
+  const { data } = await sharedCall({ action: 'open', itemId, pin });
+  return data as SharedSecret;
+}
+
 export async function revokeShare(item: Credential, targetUid: string) {
   const shares = (item.sharedAccess ?? []).filter((s) => s.targetUid !== targetUid);
   await updateDoc(doc(db, ITEMS, item.id), {
