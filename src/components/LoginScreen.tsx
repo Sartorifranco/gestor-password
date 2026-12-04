@@ -1,13 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { Eye, EyeOff, FolderTree, Lock, Share2, Shield } from 'lucide-react';
-import { errorMessage, login, register } from '../lib/api';
-import { MIN_PIN_LENGTH } from '../lib/credentials';
-import { cx } from '../lib/utils';
+import { errorMessage, login } from '../lib/api';
 import { Spinner } from './ui';
 
 export function LoginScreen({ initialError }: { initialError?: string }) {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
-
   return (
     <div className="flex min-h-screen bg-zinc-950">
       <aside className="relative hidden w-[44%] flex-col justify-between overflow-hidden border-r border-zinc-900 bg-gradient-to-br from-zinc-900 via-zinc-950 to-black p-12 lg:flex">
@@ -41,27 +37,13 @@ export function LoginScreen({ initialError }: { initialError?: string }) {
             <span className="text-lg font-semibold">BacarPass</span>
           </div>
 
-          <h2 className="text-2xl font-semibold tracking-tight">{mode === 'login' ? 'Bienvenido de nuevo' : 'Crear una cuenta'}</h2>
-          <p className="mt-1 text-sm text-zinc-500">
-            {mode === 'login' ? 'Ingresá con tu usuario y PIN.' : 'Completá tus datos para obtener tu bóveda.'}
-          </p>
+          <h2 className="text-2xl font-semibold tracking-tight">Bienvenido de nuevo</h2>
+          <p className="mt-1 text-sm text-zinc-500">Ingresá con tu usuario y PIN.</p>
 
-          <div className="mt-6 grid grid-cols-2 rounded-lg border border-zinc-800 bg-zinc-900 p-1 text-sm">
-            {(['login', 'register'] as const).map((m) => (
-              <button
-                key={m}
-                onClick={() => setMode(m)}
-                className={cx(
-                  'rounded-md py-1.5 font-medium transition-colors',
-                  mode === m ? 'bg-zinc-800 text-zinc-100 shadow' : 'text-zinc-500 hover:text-zinc-300',
-                )}
-              >
-                {m === 'login' ? 'Ingresar' : 'Crear cuenta'}
-              </button>
-            ))}
+          <div className="mt-6">
+            <LoginForm initialError={initialError} />
           </div>
-
-          <div className="mt-6">{mode === 'login' ? <LoginForm initialError={initialError} /> : <RegisterForm />}</div>
+          <p className="mt-6 text-center text-xs text-zinc-600">¿No tenés cuenta? Pedísela a un administrador.</p>
         </div>
       </main>
     </div>
@@ -141,61 +123,6 @@ function LoginForm({ initialError }: { initialError?: string }) {
       <FormError message={error} />
       <button type="submit" className="btn-primary w-full py-2.5" disabled={busy}>
         {busy ? <Spinner /> : 'Ingresar'}
-      </button>
-    </form>
-  );
-}
-
-function RegisterForm() {
-  const [form, setForm] = useState({ fullName: '', username: '', area: '', pin: '', confirm: '' });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const set = (k: keyof typeof form) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (form.pin.length < MIN_PIN_LENGTH) return setError(`El PIN debe tener al menos ${MIN_PIN_LENGTH} caracteres.`);
-    if (form.pin !== form.confirm) return setError('Los PIN no coinciden.');
-    setBusy(true);
-    setError(null);
-    try {
-      await register({ fullName: form.fullName, username: form.username, area: form.area, pin: form.pin });
-    } catch (err) {
-      setError(errorMessage(err));
-      setBusy(false);
-    }
-  };
-
-  return (
-    <form onSubmit={submit} className="space-y-4">
-      <div>
-        <label className="label">Nombre completo</label>
-        <input className="input" value={form.fullName} onChange={(e) => set('fullName')(e.target.value)} required />
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label className="label">Usuario</label>
-          <input className="input" value={form.username} onChange={(e) => set('username')(e.target.value)} autoComplete="username" required />
-        </div>
-        <div>
-          <label className="label">Área</label>
-          <input className="input" placeholder="Ej: Ventas" value={form.area} onChange={(e) => set('area')(e.target.value)} />
-        </div>
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label className="label">PIN</label>
-          <PinInput value={form.pin} onChange={set('pin')} />
-        </div>
-        <div>
-          <label className="label">Repetir PIN</label>
-          <PinInput value={form.confirm} onChange={set('confirm')} />
-        </div>
-      </div>
-      <p className="text-xs text-zinc-600">Mínimo {MIN_PIN_LENGTH} caracteres. Mientras más largo, más seguro.</p>
-      <FormError message={error} />
-      <button type="submit" className="btn-primary w-full py-2.5" disabled={busy}>
-        {busy ? <Spinner /> : 'Crear cuenta'}
       </button>
     </form>
   );

@@ -7,7 +7,13 @@ const { MIN_PIN_LENGTH, normalizeUsername, usernameToEmail, pinToPassword } = re
 initializeApp();
 
 const MEMBERS = 'bacarpass_members';
+const RATE_LIMITS = 'bacarpass_rate_limits';
 const REGION = 'southamerica-east1';
+
+// Account creation quota, shared by bacarpassRegister and bacarpassAdmin/createUser,
+// counted per caller uid and per client IP in a fixed window.
+const ACCOUNT_CREATE_LIMIT = 5;
+const ACCOUNT_CREATE_WINDOW_MS = 10 * 60 * 1000;
 
 const text = (value, field, { min = 1, max = 80, optional = false } = {}) => {
   const v = typeof value === 'string' ? value.trim() : '';
@@ -24,6 +30,39 @@ const pin = (value) => {
   }
   return value;
 };
+
+const callerIp = (request) => {
+  const raw = request.rawRequest?.ip || request.rawRequest?.socket?.remoteAddress || '';
+  return String(raw).replace(/[^0-9a-fA-F:.]/g, '').slice(0, 64) || 'unknown';
+};
+
+// Checks the caller's admin role and takes one slot from the caller's and the IP's
+// quota in the same transaction, so a demoted admin or a concurrent burst cannot
+// slip between the check and the account creation.
+async function reserveAccountCreation(request) {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Sesión requerida.');
+  const db = getFirestore();
+  const callerRef = db.collection(MEMBERS).doc(request.auth.uid);
+  const bucketRefs = [`uid:${request.auth.uid}`, `ip:${callerIp(request)}`].map((key) => db.collection(RATE_LIMITS).doc(key));
+
+  await db.runTransaction(async (tx) => {
+    const [caller, ...buckets] = await tx.getAll(callerRef, ...bucketRefs);
+    if (!caller.exists || caller.data().role !== 'admin') {
+      throw new HttpsError('permission-denied', 'Solo un administrador puede crear cuentas.');
+    }
+    const now = Date.now();
+    const updates = buckets.map((bucket) => {
+      const prev = bucket.exists ? bucket.data() : null;
+      const fresh = !prev || typeof prev.windowStart !== 'number' || now - prev.windowStart >= ACCOUNT_CREATE_WINDOW_MS;
+      const count = fresh ? 0 : Number(prev.count) || 0;
+      if (count >= ACCOUNT_CREATE_LIMIT) {
+        throw new HttpsError('resource-exhausted', 'Se alcanzó el límite de altas. Esperá unos minutos y volvé a intentar.');
+      }
+      return { windowStart: fresh ? now : prev.windowStart, count: count + 1 };
+    });
+    buckets.forEach((bucket, i) => tx.set(bucket.ref, updates[i]));
+  });
+}
 
 async function createMember({ username, pin: rawPin, fullName, area, role }) {
   const email = usernameToEmail(username);
@@ -47,15 +86,19 @@ async function createMember({ username, pin: rawPin, fullName, area, role }) {
   return user.uid;
 }
 
+// Members are provisioned by an administrator; there is no public self-registration.
 exports.bacarpassRegister = onCall({ region: REGION }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Sesión requerida.');
   const data = request.data || {};
-  const uid = await createMember({
+  const member = {
     username: text(data.username, 'Usuario', { min: 2, max: 60 }),
     pin: pin(data.pin),
     fullName: text(data.fullName, 'Nombre completo', { min: 2 }),
     area: text(data.area, 'Área', { optional: true }),
     role: 'user',
-  });
+  };
+  await reserveAccountCreation(request);
+  const uid = await createMember(member);
   return { uid };
 });
 
@@ -77,14 +120,15 @@ exports.bacarpassAdmin = onCall({ region: REGION }, async (request) => {
 
   switch (data.action) {
     case 'createUser': {
-      const role = data.role === 'admin' ? 'admin' : 'user';
-      const uid = await createMember({
+      const member = {
         username: text(data.username, 'Usuario', { min: 2, max: 60 }),
         pin: pin(data.pin),
         fullName: text(data.fullName, 'Nombre completo', { min: 2 }),
         area: text(data.area, 'Área', { optional: true }),
-        role,
-      });
+        role: data.role === 'admin' ? 'admin' : 'user',
+      };
+      await reserveAccountCreation(request);
+      const uid = await createMember(member);
       return { uid };
     }
     case 'resetPin': {

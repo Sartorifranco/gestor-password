@@ -48,12 +48,30 @@ const username = `zz-prueba-${Date.now()}`;
 const pin = '4321';
 let uid;
 
-await check('registro vía Cloud Function', async () => {
-  uid = (await httpsCallable(getFunctions(app, 'southamerica-east1'), 'bacarpassRegister')({ username, pin, fullName: 'Prueba Automática', area: 'QA' })).data.uid;
+// Registration requires an administrator session.
+const { BACARPASS_SMOKE_ADMIN_USER: adminUser, BACARPASS_SMOKE_ADMIN_PIN: adminPin } = process.env;
+if (!adminUser || !adminPin) {
+  console.error('Definí BACARPASS_SMOKE_ADMIN_USER y BACARPASS_SMOKE_ADMIN_PIN (un administrador) para dar de alta el usuario de prueba.');
+  process.exit(2);
+}
+const adminApp = initializeApp(config, 'smoke-admin');
+await signInWithEmailAndPassword(getAuth(adminApp), nodeEmail(adminUser), `bacarpass:${adminPin}`);
+const adminRegister = httpsCallable(getFunctions(adminApp, 'southamerica-east1'), 'bacarpassRegister');
+
+await check('registro sin sesión rechazado', async () => {
+  try {
+    await httpsCallable(getFunctions(app, 'southamerica-east1'), 'bacarpassRegister')({ username: `${username}-x`, pin, fullName: 'Sin sesión' });
+    throw new Error('aceptó');
+  } catch (err) {
+    if (err.code !== 'functions/unauthenticated') throw err;
+  }
+});
+await check('registro vía Cloud Function (admin)', async () => {
+  uid = (await adminRegister({ username, pin, fullName: 'Prueba Automática', area: 'QA' })).data.uid;
 });
 await check('registro duplicado rechazado', async () => {
   try {
-    await httpsCallable(getFunctions(app, 'southamerica-east1'), 'bacarpassRegister')({ username: username.toUpperCase(), pin, fullName: 'Duplicado' });
+    await adminRegister({ username: username.toUpperCase(), pin, fullName: 'Duplicado' });
     throw new Error('aceptó duplicado');
   } catch (err) {
     if (err.code !== 'functions/already-exists') throw err;
@@ -93,6 +111,14 @@ await check('NO se asciende a admin', () => updateDoc(doc(db, 'bacarpass_members
 await check('NO usa funciones de admin', async () => {
   try {
     await httpsCallable(getFunctions(app, 'southamerica-east1'), 'bacarpassAdmin')({ action: 'setRole', uid, role: 'admin' });
+    throw new Error('aceptó');
+  } catch (err) {
+    if (err.code !== 'functions/permission-denied') throw err;
+  }
+});
+await check('NO registra cuentas', async () => {
+  try {
+    await httpsCallable(getFunctions(app, 'southamerica-east1'), 'bacarpassRegister')({ username: `${username}-y`, pin, fullName: 'Miembro' });
     throw new Error('aceptó');
   } catch (err) {
     if (err.code !== 'functions/permission-denied') throw err;
