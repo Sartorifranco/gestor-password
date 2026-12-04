@@ -41,11 +41,6 @@ export async function login(username: string, pin: string) {
 
 export const logout = () => signOut(auth);
 
-export async function register(data: { username: string; pin: string; fullName: string; area: string }) {
-  await httpsCallable(functions, 'bacarpassRegister')(data);
-  await login(data.username, data.pin);
-}
-
 export async function changeOwnPin(currentPin: string, newPin: string) {
   const user = auth.currentUser;
   if (!user?.email) throw new Error('Sin sesión');
@@ -64,6 +59,33 @@ export const adminSetRole = (uid: string, role: Member['role']) => adminCall({ a
 export const adminDeleteUser = (uid: string) => adminCall({ action: 'deleteUser', uid });
 
 // ── Credenciales ─────────────────────────────────────────────────────────
+
+// Must match the bacarpass_items limits in firestore.rules.
+export const CREDENTIAL_LIMITS = {
+  title: 200,
+  username: 200,
+  passwordValue: 2048,
+  url: 2048,
+  tag: 80,
+  notes: 4096,
+  history: 20,
+} as const;
+
+const CREDENTIAL_FIELDS = [
+  'title',
+  'username',
+  'passwordValue',
+  'url',
+  'tag',
+  'notes',
+  'createdBy',
+  'ownerUid',
+  'history',
+  'sharedAccess',
+  'sharedWithUids',
+  'createdAt',
+  'updatedAt',
+] as const;
 
 export interface CredentialInput {
   title: string;
@@ -91,16 +113,26 @@ export async function updateCredential(original: Credential, input: CredentialIn
   const payload: Record<string, unknown> = { ...input, updatedAt: serverTimestamp() };
   if (original.passwordValue !== input.passwordValue) {
     const entry: PasswordHistoryItem = { value: original.passwordValue, changedAt: Timestamp.now(), changedBy: editor.username };
-    payload.history = [...(original.history ?? []), entry];
+    payload.history = [...(original.history ?? []), entry].slice(-CREDENTIAL_LIMITS.history);
   }
   await updateDoc(doc(db, ITEMS, original.id), payload);
 }
 
 export const deleteCredential = (item: Credential) => deleteDoc(doc(db, ITEMS, item.id));
 
+// firestore.rules validates at most this many new history / sharedAccess entries per write.
+const LIST_ENTRIES_PER_WRITE = 4;
+
 export async function restoreCredential(item: Credential) {
-  const { id, ...data } = item;
-  await setDoc(doc(db, ITEMS, id), data);
+  const data = Object.fromEntries(CREDENTIAL_FIELDS.filter((k) => item[k] !== undefined).map((k) => [k, item[k]]));
+  const history = (item.history ?? []).slice(-CREDENTIAL_LIMITS.history);
+  const shares = item.sharedAccess ?? [];
+  const ref = doc(db, ITEMS, item.id);
+  const step = LIST_ENTRIES_PER_WRITE;
+  await setDoc(ref, { ...data, history: history.slice(0, step), sharedAccess: shares.slice(0, step) });
+  for (let n = step; n < Math.max(history.length, shares.length); n += step) {
+    await updateDoc(ref, { history: history.slice(0, n + step), sharedAccess: shares.slice(0, n + step) });
+  }
 }
 
 export async function shareCredential(item: Credential, target: Member, accessPin: string) {

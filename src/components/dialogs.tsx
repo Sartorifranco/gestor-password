@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Dices, Edit2, FolderTree, Globe, HelpCircle, KeyRound, Lock, RefreshCw, Search, Share2, Shield, Undo2 } from 'lucide-react';
 import type { Credential, Member } from '../types';
-import { changeOwnPin, createCredential, errorMessage, shareCredential, updateCredential, type CredentialInput } from '../lib/api';
+import { changeOwnPin, createCredential, CREDENTIAL_LIMITS, errorMessage, shareCredential, updateCredential, type CredentialInput } from '../lib/api';
 import { MIN_PIN_LENGTH } from '../lib/credentials';
 import { calculateStrength, cx, generatePassword, getFavicon, strengthLabel, type GeneratorOptions } from '../lib/utils';
 import { Avatar, Modal, Spinner, StrengthBar, useNotify } from './ui';
@@ -71,17 +71,17 @@ export function CredentialForm({
       <form id="credential-form" onSubmit={submit} className="space-y-4">
         <div>
           <label className="label">Nombre</label>
-          <input className="input" placeholder="Ej: Gmail Marketing" value={form.title} onChange={set('title')} autoFocus required />
+          <input className="input" placeholder="Ej: Gmail Marketing" value={form.title} onChange={set('title')} maxLength={CREDENTIAL_LIMITS.title} autoFocus required />
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label className="label">Usuario / email</label>
-            <input className="input" value={form.username} onChange={set('username')} required />
+            <input className="input" value={form.username} onChange={set('username')} maxLength={CREDENTIAL_LIMITS.username} required />
           </div>
           <div>
             <label className="label">Carpeta</label>
-            <input className="input" list="folder-options" placeholder="Ej: NVR, Cámaras" value={form.tag} onChange={set('tag')} required />
+            <input className="input" list="folder-options" placeholder="Ej: NVR, Cámaras" value={form.tag} onChange={set('tag')} maxLength={CREDENTIAL_LIMITS.tag} required />
             <datalist id="folder-options">
               {folders.map((f) => (
                 <option key={f} value={f} />
@@ -96,7 +96,7 @@ export function CredentialForm({
             <div className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950">
               {favicon ? <img src={favicon} alt="" className="h-5 w-5" /> : <Globe size={16} className="text-zinc-600" />}
             </div>
-            <input className="input" placeholder="https://…" value={form.url} onChange={set('url')} />
+            <input className="input" placeholder="https://…" value={form.url} onChange={set('url')} maxLength={CREDENTIAL_LIMITS.url} />
           </div>
         </div>
 
@@ -107,7 +107,7 @@ export function CredentialForm({
               <Dices size={13} /> {showGenerator ? 'Ocultar generador' : 'Generar'}
             </button>
           </div>
-          <input className="input font-mono text-red-300" value={form.passwordValue} onChange={set('passwordValue')} required />
+          <input className="input font-mono text-red-300" value={form.passwordValue} onChange={set('passwordValue')} maxLength={CREDENTIAL_LIMITS.passwordValue} required />
           <div className="mt-2 flex items-center gap-3">
             <div className="flex-1">
               <StrengthBar value={strength} />
@@ -133,6 +133,7 @@ export function CredentialForm({
             placeholder="Información adicional: IP, puerto, instrucciones de acceso…"
             value={form.notes}
             onChange={set('notes')}
+            maxLength={CREDENTIAL_LIMITS.notes}
           />
         </div>
       </form>

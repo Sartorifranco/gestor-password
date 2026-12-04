@@ -43,10 +43,87 @@ service cloud.firestore {
       return data.ownerUid == request.auth.uid;
     }
 
+    // Límites de tamaño de bacarpass_items (src/lib/api.ts los respeta).
+    // Cada miembro descarga sus credenciales y un admin descarga todas: sin
+    // límites, una sola cuenta podía inflar documentos hasta trabar las sesiones.
+    // Cada pedido evalúa como máximo 1000 expresiones: medir con el emulador
+    // (documento con history y sharedAccess completos, como admin) antes de agregar chequeos.
+
+    function bpStr(v, max) {
+      return v is string && v.size() <= max;
+    }
+
+    function bpUidList(v) {
+      return v is list && v.size() <= 30
+        && (v.size() == 0 || (
+          v.join(',').split(',').size() == v.size()
+          && v.join(',').matches('[A-Za-z0-9_-]{1,128}(,[A-Za-z0-9_-]{1,128}){0,29}')
+        ));
+    }
+
+    // Una entrada de history: exactamente value, changedBy (strings) y changedAt.
+    function bpHistoryEntry(e) {
+      return e.size() == 3 && (e.value + e.changedBy) is string
+        && e.value.size() <= 2048 && e.changedBy.size() <= 80 && e.changedAt is timestamp;
+    }
+
+    // Una entrada de sharedAccess: exactamente targetUser, targetUid, accessPin (strings) y sharedAt.
+    function bpShareEntry(e) {
+      return e.size() == 4 && (e.targetUser + e.targetUid + e.accessPin) is string
+        && e.targetUser.size() <= 80 && e.targetUid.size() <= 128 && e.accessPin.size() <= 128
+        && e.sharedAt is timestamp;
+    }
+
+    // Las reglas no recorren listas. En cada escritura, las entradas de history y
+    // sharedAccess tienen que estar copiadas del documento guardado (`old`), salvo
+    // las últimas 4, que se validan una por una. Por eso restoreCredential vuelve
+    // a escribir esas listas de a 4 entradas.
+    function bpHistoryTail(l, j) {
+      return l.size() <= j || bpHistoryEntry(l[l.size() - 1 - j]);
+    }
+
+    function bpHistory(l, old) {
+      return l is list && l.size() <= 20
+        && (l.size() <= 4 || old.hasAll(l[0:l.size() - 4]))
+        && bpHistoryTail(l, 0) && bpHistoryTail(l, 1) && bpHistoryTail(l, 2) && bpHistoryTail(l, 3);
+    }
+
+    function bpShareTail(l, j) {
+      return l.size() <= j || bpShareEntry(l[l.size() - 1 - j]);
+    }
+
+    function bpShares(l, old) {
+      return l is list && l.size() <= 30
+        && (l.size() <= 4 || old.hasAll(l[0:l.size() - 4]))
+        && bpShareTail(l, 0) && bpShareTail(l, 1) && bpShareTail(l, 2) && bpShareTail(l, 3);
+    }
+
+    // Valida los campos de `d` listados en `keys`: en un alta, todos; en una
+    // edición, solo los que cambian (los documentos migrados conservan sus campos).
+    function bpItemFields(d, keys, old) {
+      return keys.hasOnly(['title', 'username', 'passwordValue', 'url', 'tag', 'notes', 'createdBy', 'ownerUid',
+                           'history', 'sharedAccess', 'sharedWithUids', 'createdAt', 'updatedAt'])
+        && (!('title' in keys) || bpStr(d.title, 200))
+        && (!('username' in keys) || bpStr(d.username, 200))
+        && (!('passwordValue' in keys) || bpStr(d.passwordValue, 2048))
+        && (!('url' in keys) || bpStr(d.url, 2048))
+        && (!('tag' in keys) || bpStr(d.tag, 80))
+        && (!('notes' in keys) || bpStr(d.notes, 4096))
+        && (!('createdBy' in keys) || bpStr(d.createdBy, 80))
+        && (!('ownerUid' in keys) || bpStr(d.ownerUid, 128))
+        && (!('sharedWithUids' in keys) || bpUidList(d.sharedWithUids))
+        && (!('history' in keys) || bpHistory(d.history, old.get('history', [])))
+        && (!('sharedAccess' in keys) || bpShares(d.sharedAccess, old.get('sharedAccess', [])))
+        && (!('createdAt' in keys) || d.createdAt is timestamp)
+        && (!('updatedAt' in keys) || d.updatedAt is timestamp);
+    }
+
     match /bacarpass_members/{uid} {
       allow read: if bpMember();
       allow write: if false;
     }
+
+    // bacarpass_rate_limits: solo Cloud Functions (cae en la regla final, sin acceso).
 
     match /bacarpass_items/{itemId} {
       allow read: if bpMember() && (
@@ -54,10 +131,12 @@ service cloud.firestore {
         || request.auth.uid in resource.data.get('sharedWithUids', [])
         || bpAdmin()
       );
-      allow create: if bpMember() && (bpOwns(request.resource.data) || bpAdmin());
+      allow create: if bpMember() && (bpOwns(request.resource.data) || bpAdmin())
+        && bpItemFields(request.resource.data, request.resource.data.keys().toSet(), {});
       allow update: if bpMember()
         && (bpOwns(resource.data) || bpAdmin())
-        && request.resource.data.ownerUid == resource.data.ownerUid;
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && bpItemFields(request.resource.data, request.resource.data.diff(resource.data).affectedKeys(), resource.data);
       allow delete: if bpMember() && (bpOwns(resource.data) || bpAdmin());
     }
 
