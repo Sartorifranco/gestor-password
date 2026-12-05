@@ -2,7 +2,7 @@ import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Dices, Edit2, FolderTree, Globe, HelpCircle, KeyRound, Lock, RefreshCw, Search, Share2, Shield, Undo2 } from 'lucide-react';
 import type { Credential, Member } from '../types';
 import { changeOwnPin, createCredential, errorMessage, shareCredential, updateCredential, type CredentialInput } from '../lib/api';
-import { MIN_PIN_LENGTH } from '../lib/credentials';
+import { MIN_PIN_LENGTH, revealHiddenCharacters } from '../lib/credentials';
 import { calculateStrength, cx, generatePassword, getFavicon, strengthLabel, type GeneratorOptions } from '../lib/utils';
 import { Avatar, Modal, Spinner, StrengthBar, useNotify } from './ui';
 
@@ -196,7 +196,10 @@ export function ShareDialog({ item, members, onClose }: { item: Credential; memb
     const alreadyShared = new Set(item.sharedWithUids ?? []);
     return members
       .filter((m) => m.id !== item.ownerUid && !alreadyShared.has(m.id))
-      .filter((m) => !q || m.fullName.toLowerCase().includes(q) || m.username.toLowerCase().includes(q) || m.area?.toLowerCase().includes(q))
+      .filter(
+        (m) =>
+          !q || m.fullName.toLowerCase().includes(q) || m.username.toLowerCase().includes(q) || m.area?.toLowerCase().includes(q) || m.id.toLowerCase().includes(q),
+      )
       .sort((a, b) => a.fullName.localeCompare(b.fullName));
   }, [members, filter, item]);
 
@@ -253,11 +256,22 @@ export function ShareDialog({ item, members, onClose }: { item: Credential; memb
               >
                 <Avatar name={m.fullName} size="sm" tone={target?.id === m.id ? 'red' : 'zinc'} />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm">{m.fullName}</p>
+                  <p className="flex items-center gap-2 text-sm">
+                    <span className="truncate">{m.fullName}</span>
+                    <span
+                      className={cx(
+                        'shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ring-1 ring-inset',
+                        m.role === 'admin' ? 'bg-red-950/50 text-red-400 ring-red-900/60' : 'bg-zinc-800/60 text-zinc-400 ring-zinc-700/60',
+                      )}
+                    >
+                      {m.role === 'admin' ? 'Admin' : 'Usuario'}
+                    </span>
+                  </p>
                   <p className="truncate text-[11px] text-zinc-500">
-                    @{m.username}
+                    @{revealHiddenCharacters(m.username)}
                     {m.area ? ` · ${m.area}` : ''}
                   </p>
+                  <p className="truncate font-mono text-[10px] text-zinc-600">ID {m.id}</p>
                 </div>
               </button>
             ))}

@@ -18,6 +18,8 @@ const normalizeUsername = (u) => u.trim().normalize('NFC').toLowerCase();
 const usernameToEmail = (u) =>
   `u${createHash('sha256').update(normalizeUsername(u), 'utf8').digest('hex').slice(0, 40)}@bacarpass.local`;
 const pinToPassword = (pin) => `bacarpass:${pin}`;
+const HIDDEN_USERNAME_CHARS = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Cn}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|[^\P{Zs} ]/u;
+const hasHiddenCharacters = (u) => HIDDEN_USERNAME_CHARS.test(u) || /  /.test(u);
 
 const cfg = JSON.parse(readFileSync(join(homedir(), '.config', 'configstore', 'firebase-tools.json'), 'utf8'));
 if (!cfg.tokens?.access_token || cfg.tokens.expires_at < Date.now() + 5 * 60_000) {
@@ -88,6 +90,9 @@ console.log(`Legacy: ${legacyUsers.length} usuarios, ${legacyItems.length} crede
 
 const seen = new Map();
 for (const u of legacyUsers) {
+  if (hasHiddenCharacters(str(u.fields.username).trim())) {
+    throw new Error(`Usuario con caracteres invisibles o espacios especiales: ${JSON.stringify(str(u.fields.username))} (${docId(u)})`);
+  }
   const key = normalizeUsername(str(u.fields.username));
   if (seen.has(key)) throw new Error(`Usuario duplicado tras normalizar: "${key}" (${seen.get(key)} / ${docId(u)})`);
   seen.set(key, docId(u));
