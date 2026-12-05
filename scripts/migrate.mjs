@@ -1,11 +1,11 @@
 // One-off migration of legacy BacarPass data (artifacts/bacarpass-v1/public/data/*)
 // to Firebase Auth accounts + bacarpass_members / bacarpass_items.
 // Uses the access token of the local `firebase login` session (project owner).
-// Idempotent: existing Auth accounts, members and items are left untouched.
+// Idempotent: existing vault Auth accounts, members and items are left untouched.
 //
 //   node scripts/migrate.mjs --dry   # only report
 //   node scripts/migrate.mjs         # migrate
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -18,6 +18,8 @@ const normalizeUsername = (u) => u.trim().normalize('NFC').toLowerCase();
 const usernameToEmail = (u) =>
   `u${createHash('sha256').update(normalizeUsername(u), 'utf8').digest('hex').slice(0, 40)}@bacarpass.local`;
 const pinToPassword = (pin) => `bacarpass:${pin}`;
+const ISSUED_UID_PREFIX = 'bp-';
+const newIssuedUid = () => `${ISSUED_UID_PREFIX}${randomBytes(16).toString('hex')}`;
 
 const cfg = JSON.parse(readFileSync(join(homedir(), '.config', 'configstore', 'firebase-tools.json'), 'utf8'));
 if (!cfg.tokens?.access_token || cfg.tokens.expires_at < Date.now() + 5 * 60_000) {
@@ -58,18 +60,35 @@ async function listAll(path) {
 const docId = (doc) => doc.name.split('/').pop();
 const str = (v) => v?.stringValue ?? '';
 
+const lookupUid = async (email) =>
+  (await api(`${IDT}/accounts:lookup`, { method: 'POST', body: JSON.stringify({ email: [email] }) })).users?.[0]?.localId;
+
+// Same rule as reclaimUnissuedLogin in functions/index.js: only a login that already
+// has a member profile or was issued by the vault is reused.
+const isVaultLogin = (uid) => existingMembers.has(uid) || uid.startsWith(ISSUED_UID_PREFIX);
+
 async function ensureAuthUser(email, password, displayName) {
   if (DRY) {
-    const r = await api(`${IDT}/accounts:lookup`, { method: 'POST', body: JSON.stringify({ email: [email] }) });
-    return { uid: r.users?.[0]?.localId || `(nuevo:${email.slice(0, 9)})`, created: !r.users?.length };
+    const uid = await lookupUid(email);
+    return uid && isVaultLogin(uid) ? { uid, created: false } : { uid: `(nuevo:${email.slice(0, 9)})`, created: true };
   }
-  try {
-    const r = await api(`${IDT}/accounts`, { method: 'POST', body: JSON.stringify({ email, password, displayName }) });
-    return { uid: r.localId, created: true };
-  } catch (err) {
-    if (err.apiMessage !== 'EMAIL_EXISTS') throw err;
-    const r = await api(`${IDT}/accounts:lookup`, { method: 'POST', body: JSON.stringify({ email: [email] }) });
-    return { uid: r.users[0].localId, created: false };
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const r = await api(`${IDT}/accounts`, {
+        method: 'POST',
+        body: JSON.stringify({ localId: newIssuedUid(), email, password, displayName }),
+      });
+      return { uid: r.localId, created: true };
+    } catch (err) {
+      if (err.apiMessage !== 'EMAIL_EXISTS') throw err;
+      const uid = await lookupUid(email);
+      if (uid && isVaultLogin(uid)) return { uid, created: false };
+      if (attempt >= 3) throw new Error(`${email}: la cuenta existente no es de BacarPass y no se pudo reemplazar`);
+      if (uid) {
+        console.warn(`  ! ${email}: cuenta sin perfil de miembro creada fuera de BacarPass, se elimina`);
+        await api(`${IDT}/accounts:delete`, { method: 'POST', body: JSON.stringify({ localId: uid }) });
+      }
+    }
   }
 }
 
