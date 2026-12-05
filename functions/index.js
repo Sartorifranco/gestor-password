@@ -1,8 +1,17 @@
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { beforeUserCreated } = require('firebase-functions/v2/identity');
 const { initializeApp } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
-const { MIN_PIN_LENGTH, normalizeUsername, usernameToEmail, pinToPassword } = require('./credentials');
+const {
+  MIN_PIN_LENGTH,
+  normalizeUsername,
+  usernameToEmail,
+  isVaultEmail,
+  newIssuedUid,
+  isIssuedUid,
+  pinToPassword,
+} = require('./credentials');
 
 initializeApp();
 
@@ -25,25 +34,64 @@ const pin = (value) => {
   return value;
 };
 
+// The Admin SDK does not run blocking functions, so createMember (and
+// scripts/migrate.mjs) remain the only way to create a vault login.
+exports.bacarpassBeforeCreate = beforeUserCreated({ region: REGION }, (event) => {
+  if (isVaultEmail(event.data?.email)) {
+    throw new HttpsError('permission-denied', 'Las cuentas de BacarPass solo se crean desde la aplicación.');
+  }
+});
+
+// A vault login with no member profile that the vault did not issue was created
+// outside createMember (e.g. before bacarpassBeforeCreate existed, or by setting the
+// email on another account). It holds no vault data, so it is removed to free the username.
+async function reclaimUnissuedLogin(email) {
+  let holder;
+  try {
+    holder = await getAuth().getUserByEmail(email);
+  } catch (err) {
+    if (err.code === 'auth/user-not-found') return true;
+    throw err;
+  }
+  if (isIssuedUid(holder.uid)) return false;
+  if ((await getFirestore().collection(MEMBERS).doc(holder.uid).get()).exists) return false;
+  await getAuth().deleteUser(holder.uid).catch((err) => {
+    if (err.code !== 'auth/user-not-found') throw err;
+  });
+  return true;
+}
+
 async function createMember({ username, pin: rawPin, fullName, area, role }) {
   const email = usernameToEmail(username);
   let user;
-  try {
-    user = await getAuth().createUser({ email, password: pinToPassword(rawPin), displayName: fullName });
-  } catch (err) {
-    if (err.code === 'auth/email-already-exists') {
-      throw new HttpsError('already-exists', 'Ese nombre de usuario ya está en uso.');
+  for (let attempt = 1; !user; attempt++) {
+    try {
+      user = await getAuth().createUser({
+        uid: newIssuedUid(),
+        email,
+        password: pinToPassword(rawPin),
+        displayName: fullName,
+      });
+    } catch (err) {
+      if (err.code !== 'auth/email-already-exists') throw err;
+      if (attempt >= 3 || !(await reclaimUnissuedLogin(email))) {
+        throw new HttpsError('already-exists', 'Ese nombre de usuario ya está en uso.');
+      }
     }
+  }
+  try {
+    await getFirestore().collection(MEMBERS).doc(user.uid).set({
+      username,
+      usernameLower: normalizeUsername(username),
+      fullName,
+      area,
+      role,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  } catch (err) {
+    await getAuth().deleteUser(user.uid).catch(() => {});
     throw err;
   }
-  await getFirestore().collection(MEMBERS).doc(user.uid).set({
-    username,
-    usernameLower: normalizeUsername(username),
-    fullName,
-    area,
-    role,
-    createdAt: FieldValue.serverTimestamp(),
-  });
   return user.uid;
 }
 
