@@ -9,7 +9,8 @@ rules_version = '2';
 //
 // Apps del proyecto:
 // - BacarPass: bacarpass_members / bacarpass_items (ver abajo).
-// - Salas y otras apps con datos en artifacts/{app}/public/data: acceso autenticado.
+// - Salas y otras apps con datos en artifacts/{app}/public/data: sólo cuentas no
+//   anónimas con el custom claim artifactId == {app}.
 // - Libro de Guardia (repo LG): sin acceso directo, usa Cloud Functions (Admin SDK).
 //   hardware_detect_jobs puede tener passwords de equipos hasta el claim; se borra
 //   con TTL nativo sobre expireAt (configurado en Firebase Console → Firestore → TTL).
@@ -18,8 +19,19 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // ── Otras apps del proyecto (ruta genérica artifacts/*) ───────────────
+    // Estar logueado no alcanza: cualquiera puede abrir una sesión anónima con la
+    // config web pública, y las cuentas de BacarPass comparten este mismo Auth.
+    // Cada app accede sólo a su propio artifactId, por custom claim asignado con
+    // el Admin SDK: setCustomUserClaims(uid, { artifactId: '<app>' }).
+    function artifactMember(artifactId) {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && request.auth.token.get('artifactId', null) == artifactId
+        && artifactId != 'bacarpass-v1';
+    }
+
     match /artifacts/{artifactId}/public/data/{collectionName}/{document=**} {
-      allow read, write: if request.auth != null && artifactId != 'bacarpass-v1';
+      allow read, write: if artifactMember(artifactId);
     }
 
     // ── BacarPass ─────────────────────────────────────────────────────────

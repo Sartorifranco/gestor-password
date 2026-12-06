@@ -20,7 +20,8 @@ await env.withSecurityRulesDisabled(async (ctx) => {
 });
 
 const as = (uid) => (uid ? env.authenticatedContext(uid).firestore() : env.unauthenticatedContext().firestore());
-const anon = as('someAnonymousUid');
+const anon = env.authenticatedContext('someAnonymousUid', { firebase: { sign_in_provider: 'anonymous' } }).firestore();
+const salas = env.authenticatedContext('salasUser', { artifactId: 'salas-app', firebase: { sign_in_provider: 'password' } }).firestore();
 const ana = as('ana');
 const beto = as('beto');
 const admin = as('admin1');
@@ -56,8 +57,11 @@ const cases = [
   }],
   ['admin no escribe miembros directo', () => assertFails(updateDoc(doc(admin, 'bacarpass_members/ana'), { role: 'admin' }))],
 
-  ['otras apps (salas) siguen funcionando', () => assertSucceeds(getDoc(doc(anon, 'artifacts/salas-app/public/data/rooms/r1')))],
-  ['otras apps escriben', () => assertSucceeds(setDoc(doc(anon, 'artifacts/salas-app/public/data/rooms/r2'), { name: 'Sala 2' }))],
+  ['otras apps (salas) siguen funcionando', () => assertSucceeds(getDoc(doc(salas, 'artifacts/salas-app/public/data/rooms/r1')))],
+  ['otras apps escriben', () => assertSucceeds(setDoc(doc(salas, 'artifacts/salas-app/public/data/rooms/r2'), { name: 'Sala 2' }))],
+  ['anónimo no lee otras apps', () => assertFails(getDoc(doc(anon, 'artifacts/salas-app/public/data/rooms/r1')))],
+  ['anónimo no escribe otras apps', () => assertFails(setDoc(doc(anon, 'artifacts/salas-app/public/data/rooms/r3'), { name: 'Sala 3' }))],
+  ['miembro de BacarPass no lee otras apps', () => assertFails(getDoc(doc(ana, 'artifacts/salas-app/public/data/rooms/r1')))],
 
   ['IT Ops Hub bloqueado (itops_gastos)', () => assertFails(getDocs(collection(itops, 'itops_gastos')))],
   ['IT Ops Hub bloqueado (itops_equipo)', () => assertFails(setDoc(doc(itops, 'itops_equipo/x'), { name: 'x' }))],
