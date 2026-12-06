@@ -43,7 +43,7 @@ export function LoginScreen({ initialError }: { initialError?: string }) {
 
           <h2 className="text-2xl font-semibold tracking-tight">{mode === 'login' ? 'Bienvenido de nuevo' : 'Crear una cuenta'}</h2>
           <p className="mt-1 text-sm text-zinc-500">
-            {mode === 'login' ? 'Ingresá con tu usuario y PIN.' : 'Completá tus datos para obtener tu bóveda.'}
+            {mode === 'login' ? 'Ingresá con tu usuario y PIN.' : 'Necesitás una invitación de un administrador.'}
           </p>
 
           <div className="mt-6 grid grid-cols-2 rounded-lg border border-zinc-800 bg-zinc-900 p-1 text-sm">
@@ -147,7 +147,7 @@ function LoginForm({ initialError }: { initialError?: string }) {
 }
 
 function RegisterForm() {
-  const [form, setForm] = useState({ fullName: '', username: '', area: '', pin: '', confirm: '' });
+  const [form, setForm] = useState({ invite: '', fullName: '', username: '', area: '', pin: '', confirm: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = (k: keyof typeof form) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
@@ -159,7 +159,7 @@ function RegisterForm() {
     setBusy(true);
     setError(null);
     try {
-      await register({ fullName: form.fullName, username: form.username, area: form.area, pin: form.pin });
+      await register({ invite: form.invite.trim(), fullName: form.fullName, username: form.username, area: form.area, pin: form.pin });
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);
@@ -168,6 +168,17 @@ function RegisterForm() {
 
   return (
     <form onSubmit={submit} className="space-y-4">
+      <div>
+        <label className="label">Código de invitación</label>
+        <input
+          className="input font-mono"
+          value={form.invite}
+          onChange={(e) => set('invite')(e.target.value)}
+          placeholder="Te lo pasa un administrador"
+          autoComplete="off"
+          required
+        />
+      </div>
       <div>
         <label className="label">Nombre completo</label>
         <input className="input" value={form.fullName} onChange={(e) => set('fullName')(e.target.value)} required />

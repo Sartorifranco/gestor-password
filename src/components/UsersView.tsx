@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { FolderOpen, KeyRound, Menu, Search, ShieldCheck, ShieldOff, Trash2, UserPlus } from 'lucide-react';
+import { FolderOpen, KeyRound, Menu, Search, ShieldCheck, ShieldOff, Ticket, Trash2, UserPlus } from 'lucide-react';
 import type { Credential, Member } from '../types';
-import { adminCreateUser, adminDeleteUser, adminResetPin, adminSetRole, errorMessage } from '../lib/api';
+import { adminCreateInvite, adminCreateUser, adminDeleteUser, adminResetPin, adminSetRole, errorMessage } from '../lib/api';
 import { MIN_PIN_LENGTH } from '../lib/credentials';
 import { cx } from '../lib/utils';
 import { Avatar, Modal, Spinner, useConfirm, useNotify } from './ui';
@@ -19,6 +19,7 @@ export function UsersView({ me, members, items, onOpenVault, onMenu }: UsersView
   const confirm = useConfirm();
   const [filter, setFilter] = useState('');
   const [creating, setCreating] = useState(false);
+  const [inviting, setInviting] = useState(false);
   const [resetTarget, setResetTarget] = useState<Member | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -88,6 +89,10 @@ export function UsersView({ me, members, items, onOpenVault, onMenu }: UsersView
             {members.length} usuarios · {members.filter((m) => m.role === 'admin').length} administradores
           </p>
         </div>
+        <button onClick={() => setInviting(true)} className="btn-secondary px-3 sm:px-4">
+          <Ticket size={16} />
+          <span className="hidden sm:inline">Invitar</span>
+        </button>
         <button onClick={() => setCreating(true)} className="btn-primary px-3 sm:px-4">
           <UserPlus size={16} />
           <span className="hidden sm:inline">Nuevo usuario</span>
@@ -164,6 +169,7 @@ export function UsersView({ me, members, items, onOpenVault, onMenu }: UsersView
         </div>
       </div>
 
+      {inviting && <InviteDialog onClose={() => setInviting(false)} />}
       {creating && <CreateUserDialog onClose={() => setCreating(false)} />}
       {resetTarget && <ResetPinDialog target={resetTarget} onClose={() => setResetTarget(null)} />}
     </div>
@@ -291,6 +297,58 @@ function CreateUserDialog({ onClose }: { onClose: () => void }) {
         </div>
         {error && <p className="rounded-lg border border-red-900/60 bg-red-950/40 px-3 py-2 text-sm text-red-300">{error}</p>}
       </form>
+    </Modal>
+  );
+}
+
+function InviteDialog({ onClose }: { onClose: () => void }) {
+  const [invite, setInvite] = useState<{ code: string; expiresAt: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const generate = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setInvite(await adminCreateInvite());
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      size="sm"
+      title="Invitar a una persona"
+      icon={<Ticket size={18} />}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" onClick={onClose} className="btn-secondary">
+            Cerrar
+          </button>
+          {!invite && (
+            <button type="button" onClick={generate} className="btn-primary" disabled={busy}>
+              {busy ? <Spinner /> : 'Generar código'}
+            </button>
+          )}
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <p className="text-sm text-zinc-400">
+          El código sirve para crear una sola cuenta con rol Usuario y vence en 7 días. Pasáselo por un medio seguro; no se vuelve a mostrar.
+        </p>
+        {invite && (
+          <>
+            <input className="input font-mono text-red-300" value={invite.code} readOnly onFocus={(e) => e.target.select()} autoFocus />
+            <p className="text-xs text-zinc-500">Vence el {new Date(invite.expiresAt).toLocaleString()}.</p>
+          </>
+        )}
+        {error && <p className="rounded-lg border border-red-900/60 bg-red-950/40 px-3 py-2 text-sm text-red-300">{error}</p>}
+      </div>
     </Modal>
   );
 }

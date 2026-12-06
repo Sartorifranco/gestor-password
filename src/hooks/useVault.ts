@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { collection, onSnapshot, query, where, type Query } from 'firebase/firestore';
 import { db, ITEMS, MEMBERS } from '../lib/firebase';
-import type { Credential, Member } from '../types';
+import { fetchDirectory } from '../lib/api';
+import type { Credential, DirectoryEntry, Member } from '../types';
 
 export function useVault(member: Member) {
   const [members, setMembers] = useState<Member[]>([]);
+  const [directory, setDirectory] = useState<DirectoryEntry[]>([]);
   const [items, setItems] = useState<Credential[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -12,12 +14,26 @@ export function useVault(member: Member) {
   const isAdmin = member.role === 'admin';
 
   useEffect(() => {
-    return onSnapshot(
-      collection(db, MEMBERS),
-      (snap) => setMembers(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Member)),
-      () => setError('No se pudo cargar la lista de usuarios.'),
-    );
-  }, []);
+    if (isAdmin) {
+      return onSnapshot(
+        collection(db, MEMBERS),
+        (snap) => {
+          const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Member);
+          setMembers(list);
+          setDirectory(list);
+        },
+        () => setError('No se pudo cargar la lista de usuarios.'),
+      );
+    }
+    let cancelled = false;
+    setMembers([]);
+    fetchDirectory()
+      .then((list) => !cancelled && setDirectory(list))
+      .catch(() => !cancelled && setError('No se pudo cargar la lista de usuarios.'));
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin]);
 
   useEffect(() => {
     const itemsRef = collection(db, ITEMS);
@@ -49,5 +65,5 @@ export function useVault(member: Member) {
     return () => unsubs.forEach((u) => u());
   }, [member.id, isAdmin]);
 
-  return { members, items, loading, error };
+  return { members, directory, items, loading, error };
 }

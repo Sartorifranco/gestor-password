@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Layers, LayoutGrid, Plus, Share2, Shield, User } from 'lucide-react';
-import type { Credential, Member } from './types';
+import type { Credential, DirectoryEntry, Member } from './types';
 import { useSession } from './hooks/useSession';
 import { useVault } from './hooks/useVault';
 import { deleteCredential, errorMessage, logout, restoreCredential } from './lib/api';
@@ -39,7 +39,7 @@ const MINE: Section = { view: 'vault', scope: { kind: 'mine' }, folder: null };
 function Workspace({ me }: { me: Member }) {
   const notify = useNotify();
   const confirm = useConfirm();
-  const { members, items, loading, error } = useVault(me);
+  const { members, directory, items, loading, error } = useVault(me);
   const isAdmin = me.role === 'admin';
 
   const [section, setSection] = useState<Section>(MINE);
@@ -54,7 +54,7 @@ function Workspace({ me }: { me: Member }) {
     if (!isAdmin && adminOnly) setSection(MINE);
   }, [isAdmin, section]);
 
-  const membersById = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
+  const membersById = useMemo(() => new Map(directory.map((m) => [m.id, m])), [directory]);
   const mine = useMemo(() => items.filter((i) => i.ownerUid === me.id), [items, me.id]);
   const weak = useMemo(() => mine.filter((i) => calculateStrength(i.passwordValue) <= WEAK_THRESHOLD), [mine]);
   const myFolders = useMemo(() => [...new Set(mine.map((i) => i.tag).filter(Boolean))].sort(), [mine]);
@@ -185,7 +185,7 @@ function Workspace({ me }: { me: Member }) {
           onClose={() => setForm(null)}
         />
       )}
-      {sharingItem && <ShareDialog item={sharingItem} members={members} onClose={() => setSharingId(null)} />}
+      {sharingItem && <ShareDialog item={sharingItem} members={directory} onClose={() => setSharingId(null)} />}
       {dialog === 'pin' && <ChangePinDialog onClose={() => setDialog(null)} />}
       {dialog === 'help' && <HelpDialog onClose={() => setDialog(null)} />}
     </div>
@@ -194,7 +194,7 @@ function Workspace({ me }: { me: Member }) {
 
 function describeScope(
   section: Extract<Section, { view: 'vault' }>,
-  ctx: { me: Member; items: Credential[]; mine: Credential[]; weak: Credential[]; membersById: Map<string, Member> },
+  ctx: { me: Member; items: Credential[]; mine: Credential[]; weak: Credential[]; membersById: Map<string, DirectoryEntry> },
 ) {
   const { me, items, mine, weak, membersById } = ctx;
   const folderCount = (list: Credential[]) => new Set(list.map((i) => i.tag)).size;
