@@ -10,7 +10,7 @@ import { FirebaseError } from 'firebase/app';
 import { httpsCallable } from 'firebase/functions';
 import { auth, authReady, db, functions, ITEMS } from './firebase';
 import { pinToPassword, usernameToEmail } from './credentials';
-import type { Credential, Member, PasswordHistoryItem, SharedAccess } from '../types';
+import type { Credential, DirectoryEntry, Member, PasswordHistoryItem, SharedAccess } from '../types';
 
 export function errorMessage(err: unknown): string {
   if (err instanceof FirebaseError) {
@@ -41,7 +41,7 @@ export async function login(username: string, pin: string) {
 
 export const logout = () => signOut(auth);
 
-export async function register(data: { username: string; pin: string; fullName: string; area: string }) {
+export async function register(data: { invite: string; username: string; pin: string; fullName: string; area: string }) {
   await httpsCallable(functions, 'bacarpassRegister')(data);
   await login(data.username, data.pin);
 }
@@ -53,12 +53,21 @@ export async function changeOwnPin(currentPin: string, newPin: string) {
   await updatePassword(user, pinToPassword(newPin));
 }
 
+// ── Directorio para compartir (Cloud Function) ───────────────────────────
+
+export async function fetchDirectory(): Promise<DirectoryEntry[]> {
+  const result = await httpsCallable(functions, 'bacarpassDirectory')();
+  return (result.data as { members: DirectoryEntry[] }).members;
+}
+
 // ── Administración de miembros (Cloud Function) ──────────────────────────
 
 const adminCall = httpsCallable(functions, 'bacarpassAdmin');
 
 export const adminCreateUser = (data: { username: string; pin: string; fullName: string; area: string; role: Member['role'] }) =>
   adminCall({ action: 'createUser', ...data });
+export const adminCreateInvite = async () =>
+  (await adminCall({ action: 'createInvite' })).data as { code: string; expiresAt: number };
 export const adminResetPin = (uid: string, pin: string) => adminCall({ action: 'resetPin', uid, pin });
 export const adminSetRole = (uid: string, role: Member['role']) => adminCall({ action: 'setRole', uid, role });
 export const adminDeleteUser = (uid: string) => adminCall({ action: 'deleteUser', uid });
@@ -103,7 +112,7 @@ export async function restoreCredential(item: Credential) {
   await setDoc(doc(db, ITEMS, id), data);
 }
 
-export async function shareCredential(item: Credential, target: Member, accessPin: string) {
+export async function shareCredential(item: Credential, target: DirectoryEntry, accessPin: string) {
   const share: SharedAccess = { targetUser: target.username, targetUid: target.id, accessPin, sharedAt: Timestamp.now() };
   const shares = [...(item.sharedAccess ?? []), share];
   await updateDoc(doc(db, ITEMS, item.id), {

@@ -11,6 +11,9 @@ export interface Member {
   createdAt?: Timestamp | null;
 }
 
+// What a non-admin may know about other members (from bacarpassDirectory).
+export type DirectoryEntry = Pick<Member, 'id' | 'username' | 'fullName'> & Partial<Pick<Member, 'area' | 'role'>>;
+
 export interface PasswordHistoryItem {
   value: string;
   changedAt: Timestamp;

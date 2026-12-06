@@ -8,7 +8,8 @@ rules_version = '2';
 // `firebase deploy --only firestore:rules`.
 //
 // Apps del proyecto:
-// - BacarPass: bacarpass_members / bacarpass_items (ver abajo).
+// - BacarPass: bacarpass_members / bacarpass_items / bacarpass_invites (ver abajo).
+//   bacarpass_invites se borra al usarse; las vencidas, con TTL nativo sobre expireAt.
 // - Salas y otras apps con datos en artifacts/{app}/public/data: acceso autenticado.
 // - Libro de Guardia (repo LG): sin acceso directo, usa Cloud Functions (Admin SDK).
 //   hardware_detect_jobs puede tener passwords de equipos hasta el claim; se borra
@@ -43,9 +44,16 @@ service cloud.firestore {
       return data.ownerUid == request.auth.uid;
     }
 
+    // Cada miembro lee solo su perfil; el resto ve nombre y usuario de los
+    // demás vía la Cloud Function bacarpassDirectory (sin área ni rol).
     match /bacarpass_members/{uid} {
-      allow read: if bpMember();
+      allow read: if (request.auth != null && request.auth.uid == uid) || bpAdmin();
       allow write: if false;
+    }
+
+    // Invitaciones de registro: solo Cloud Functions (Admin SDK).
+    match /bacarpass_invites/{inviteId} {
+      allow read, write: if false;
     }
 
     match /bacarpass_items/{itemId} {

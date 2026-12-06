@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDownAZ, ChevronRight, Clock, Copy, Folder, KeyRound, LayoutGrid, List, Lock, Menu, Plus, Search, Share2, X } from 'lucide-react';
-import type { Credential, Member, SortKey, ViewMode } from '../types';
+import type { Credential, DirectoryEntry, Member, SortKey, ViewMode } from '../types';
 import { requiresPin, isOwner } from '../lib/access';
 import { calculateStrength, cx, displayUrl, getHostname, WEAK_THRESHOLD } from '../lib/utils';
 import { Favicon, useNotify } from './ui';
 
 interface VaultViewProps {
   me: Member;
-  membersById: Map<string, Member>;
+  membersById: Map<string, DirectoryEntry>;
   title: ReactNode;
   subtitle: string;
   items: Credential[];
@@ -234,7 +234,7 @@ function ToggleButton({ active, onClick, title, children }: { active: boolean; o
 interface ItemProps {
   item: Credential;
   me: Member;
-  owner?: Member;
+  owner?: DirectoryEntry;
   showOwner: boolean;
   showFolder: boolean;
   onOpen: (item: Credential) => void;

@@ -1,6 +1,6 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Dices, Edit2, FolderTree, Globe, HelpCircle, KeyRound, Lock, RefreshCw, Search, Share2, Shield, Undo2 } from 'lucide-react';
-import type { Credential, Member } from '../types';
+import type { Credential, DirectoryEntry, Member } from '../types';
 import { changeOwnPin, createCredential, errorMessage, shareCredential, updateCredential, type CredentialInput } from '../lib/api';
 import { MIN_PIN_LENGTH } from '../lib/credentials';
 import { calculateStrength, cx, generatePassword, getFavicon, strengthLabel, type GeneratorOptions } from '../lib/utils';
@@ -184,10 +184,10 @@ function Generator({ onGenerate }: { onGenerate: (p: string) => void }) {
 
 // ── Compartir ────────────────────────────────────────────────────────────
 
-export function ShareDialog({ item, members, onClose }: { item: Credential; members: Member[]; onClose: () => void }) {
+export function ShareDialog({ item, members, onClose }: { item: Credential; members: DirectoryEntry[]; onClose: () => void }) {
   const notify = useNotify();
   const [filter, setFilter] = useState('');
-  const [target, setTarget] = useState<Member | null>(null);
+  const [target, setTarget] = useState<DirectoryEntry | null>(null);
   const [pin, setPin] = useState(() => String(Math.floor(1000 + Math.random() * 9000)));
   const [busy, setBusy] = useState(false);
 

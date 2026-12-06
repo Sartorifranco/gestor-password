@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Check, Copy, Edit2, ExternalLink, Eye, EyeOff, Folder, History, Lock, Share2, Trash2, UserMinus, X } from 'lucide-react';
-import type { Credential, Member } from '../types';
+import type { Credential, DirectoryEntry, Member } from '../types';
 import { canEdit, isOwner, requiresPin } from '../lib/access';
 import { errorMessage, revokeShare } from '../lib/api';
 import { calculateStrength, cx, displayUrl, formatDate, getHostname, normalizeUrl, strengthLabel } from '../lib/utils';
@@ -11,7 +11,7 @@ const AUTO_HIDE_SECONDS = 30;
 interface DrawerProps {
   item: Credential;
   me: Member;
-  membersById: Map<string, Member>;
+  membersById: Map<string, DirectoryEntry>;
   onClose: () => void;
   onEdit: () => void;
   onDelete: () => void;
