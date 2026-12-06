@@ -1,5 +1,5 @@
-// Production smoke test: registers a throwaway member, exercises the rules, then removes it.
-import { createHash, webcrypto } from 'node:crypto';
+// Production smoke test: invites and registers a throwaway member, exercises the rules, then removes it.
+import { createHash, randomBytes, webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -41,6 +41,21 @@ for (const u of ['admin', 'josé.peña', 'Nombre Apellido', 'usuario.largo@empre
   });
 }
 
+// Owner token of the local `firebase login` session (invites + cleanup).
+const cfg = JSON.parse(readFileSync(join(homedir(), '.config', 'configstore', 'firebase-tools.json'), 'utf8'));
+const headers = { Authorization: `Bearer ${cfg.tokens.access_token}`, 'x-goog-user-project': config.projectId, 'Content-Type': 'application/json' };
+const firestoreDoc = (path) => `https://firestore.googleapis.com/v1/projects/${config.projectId}/databases/(default)/documents/${path}`;
+const invitePath = (code) => `bacarpass_invites/${createHash('sha256').update(code, 'utf8').digest('hex')}`;
+const invites = [];
+const newInvite = async () => {
+  const code = randomBytes(18).toString('base64url');
+  const expireAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+  const res = await fetch(firestoreDoc(invitePath(code)), { method: 'PATCH', headers, body: JSON.stringify({ fields: { expireAt: { timestampValue: expireAt } } }) });
+  if (!res.ok) throw new Error(`no se pudo crear la invitación (${res.status})`);
+  invites.push(code);
+  return code;
+};
+
 const app = initializeApp(config, 'smoke');
 const auth = getAuth(app);
 const db = getFirestore(app);
@@ -48,12 +63,22 @@ const username = `zz-prueba-${Date.now()}`;
 const pin = '4321';
 let uid;
 
-await check('registro vía Cloud Function', async () => {
-  uid = (await httpsCallable(getFunctions(app, 'southamerica-east1'), 'bacarpassRegister')({ username, pin, fullName: 'Prueba Automática', area: 'QA' })).data.uid;
+await check('registro sin invitación rechazado', async () => {
+  try {
+    await httpsCallable(getFunctions(app, 'southamerica-east1'), 'bacarpassRegister')({ username: `${username}-x`, pin, fullName: 'Sin Invitación' });
+    throw new Error('aceptó registro sin invitación');
+  } catch (err) {
+    if (err.code !== 'functions/permission-denied') throw err;
+  }
+});
+await check('registro vía Cloud Function con invitación', async () => {
+  const invite = await newInvite();
+  uid = (await httpsCallable(getFunctions(app, 'southamerica-east1'), 'bacarpassRegister')({ invite, username, pin, fullName: 'Prueba Automática', area: 'QA' })).data.uid;
 });
 await check('registro duplicado rechazado', async () => {
   try {
-    await httpsCallable(getFunctions(app, 'southamerica-east1'), 'bacarpassRegister')({ username: username.toUpperCase(), pin, fullName: 'Duplicado' });
+    const invite = await newInvite();
+    await httpsCallable(getFunctions(app, 'southamerica-east1'), 'bacarpassRegister')({ invite, username: username.toUpperCase(), pin, fullName: 'Duplicado' });
     throw new Error('aceptó duplicado');
   } catch (err) {
     if (err.code !== 'functions/already-exists') throw err;
@@ -76,9 +101,13 @@ await check('lee su perfil de miembro', async () => {
   const snap = await getDoc(doc(db, 'bacarpass_members', uid));
   if (snap.data()?.role !== 'user') throw new Error('rol inesperado');
 });
-await check('lista miembros (para compartir)', async () => {
-  const snap = await getDocs(collection(db, 'bacarpass_members'));
-  if (snap.size < 23) throw new Error(`solo ${snap.size} miembros`);
+await check('NO lista miembros', () => getDocs(collection(db, 'bacarpass_members')), true);
+await check('NO consulta miembros por rol', () => getDocs(query(collection(db, 'bacarpass_members'), where('role', '==', 'admin'))), true);
+await check('directorio para compartir: solo nombre y usuario', async () => {
+  const { members } = (await httpsCallable(getFunctions(app, 'southamerica-east1'), 'bacarpassDirectory')()).data;
+  if (members.length < 23) throw new Error(`solo ${members.length} miembros`);
+  const extra = members.find((m) => Object.keys(m).some((k) => !['id', 'username', 'fullName'].includes(k)));
+  if (extra) throw new Error(`campos de más: ${Object.keys(extra)}`);
 });
 let itemId;
 await check('crea credencial propia', async () => {
@@ -107,14 +136,12 @@ await check('anónimo NO lee credenciales', () => getDocs(collection(anonDb, 'ba
 await check('anónimo NO lee miembros', () => getDocs(collection(anonDb, 'bacarpass_members')), true);
 await check('anónimo NO lee legacy', () => getDocs(collection(anonDb, 'artifacts/bacarpass-v1/public/data/app_users')), true);
 
-// Cleanup with the owner token of the local `firebase login` session.
-const cfg = JSON.parse(readFileSync(join(homedir(), '.config', 'configstore', 'firebase-tools.json'), 'utf8'));
-const headers = { Authorization: `Bearer ${cfg.tokens.access_token}`, 'x-goog-user-project': config.projectId, 'Content-Type': 'application/json' };
 for (const id of [uid, getAuth(anonApp).currentUser?.uid].filter(Boolean)) {
   await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${config.projectId}/accounts:delete`, { method: 'POST', headers, body: JSON.stringify({ localId: id }) });
 }
-if (uid) await fetch(`https://firestore.googleapis.com/v1/projects/${config.projectId}/databases/(default)/documents/bacarpass_members/${uid}`, { method: 'DELETE', headers });
-console.log('  (usuario y sesión anónima de prueba eliminados)');
+if (uid) await fetch(firestoreDoc(`bacarpass_members/${uid}`), { method: 'DELETE', headers });
+for (const code of invites) await fetch(firestoreDoc(invitePath(code)), { method: 'DELETE', headers });
+console.log('  (usuario, invitaciones y sesión anónima de prueba eliminados)');
 
 console.log(failed ? `\n${failed} verificaciones fallaron` : '\nTodas las verificaciones pasaron');
 process.exit(failed ? 1 : 0);
